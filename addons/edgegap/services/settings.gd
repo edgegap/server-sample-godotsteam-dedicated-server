@@ -32,37 +32,34 @@ static func set_token(token: String) -> void:
 
 static func clear_token() -> void:
 	set_token("")
-	clear_registry_credentials()
+	clear_registry_info()
 
 static func is_token_verified() -> bool:
 	return bool(_editor_settings().get_setting(EdgegapConstants.SETTINGS_TOKEN_VERIFIED)) \
 		and not get_token().is_empty()
 
-static func set_registry_credentials(credentials: Dictionary) -> void:
+## Registry host + project (from GET /v3/container-registry). Push credentials are
+## short-lived and never stored: they are issued per upload and deleted after the push.
+static func set_registry_info(info: Dictionary) -> void:
 	var es := _editor_settings()
-	es.set_setting(EdgegapConstants.SETTINGS_REGISTRY_URL, str(credentials.get("registry_url", "")))
-	es.set_setting(EdgegapConstants.SETTINGS_REGISTRY_PROJECT, str(credentials.get("project", "")))
-	es.set_setting(EdgegapConstants.SETTINGS_REGISTRY_USERNAME, str(credentials.get("username", "")))
-	es.set_setting(EdgegapConstants.SETTINGS_REGISTRY_TOKEN, str(credentials.get("token", "")))
+	es.set_setting(EdgegapConstants.SETTINGS_REGISTRY_URL, str(info.get("registry_url", "")))
+	es.set_setting(EdgegapConstants.SETTINGS_REGISTRY_PROJECT, str(info.get("project", "")))
+	# Drop long-lived credentials saved by earlier plugin versions.
+	es.set_setting(EdgegapConstants.SETTINGS_REGISTRY_USERNAME, "")
+	es.set_setting(EdgegapConstants.SETTINGS_REGISTRY_TOKEN, "")
 
-static func clear_registry_credentials() -> void:
-	set_registry_credentials({})
+static func clear_registry_info() -> void:
+	set_registry_info({})
 
-static func get_registry_credentials() -> Dictionary:
+static func get_registry_info() -> Dictionary:
 	return {
 		"registry_url": str(_editor_settings().get_setting(EdgegapConstants.SETTINGS_REGISTRY_URL)),
 		"project": str(_editor_settings().get_setting(EdgegapConstants.SETTINGS_REGISTRY_PROJECT)),
-		"username": str(_editor_settings().get_setting(EdgegapConstants.SETTINGS_REGISTRY_USERNAME)),
-		"token": str(_editor_settings().get_setting(EdgegapConstants.SETTINGS_REGISTRY_TOKEN)),
 	}
 
-static func has_registry_credentials() -> bool:
-	var creds := get_registry_credentials()
-	return (
-		not str(creds.registry_url).is_empty()
-		and not str(creds.username).is_empty()
-		and not str(creds.token).is_empty()
-	)
+static func has_registry_info() -> bool:
+	var info := get_registry_info()
+	return not str(info.registry_url).is_empty() and not str(info.project).is_empty()
 
 static func get_local_container_id() -> String:
 	return str(_editor_settings().get_setting(EdgegapConstants.SETTINGS_LOCAL_CONTAINER_ID))
