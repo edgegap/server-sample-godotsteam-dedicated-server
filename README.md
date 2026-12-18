@@ -40,6 +40,12 @@ The sample uses Steam App ID `480` (Spacewar, Valve's test app). Replace `STEAM_
    ./tools/fetch-godotsteam.sh
    ```
 
+   Opening the project imports it. If you only use the command line, import it once first, or the exports and the client fail with `non-existent singleton 'Steam'`:
+
+   ```bash
+   godot --headless --path . --import
+   ```
+
 2. In the **Edgegap** dock, **1. Connect your Edgegap Account**: sign in.
 3. **2. Build Your Game Server**: click **Export server**.
 4. **3. Containerize Your Server**: set **Dockerfile path** to `Dockerfile` (the one in the project root), then click **Containerize with Docker**.
@@ -58,7 +64,7 @@ To run the server from the editor instead, use `-- --server` as main run argumen
 
 ### Set up with the API
 
-Export the server (`godot --headless --export-release "Edgegap Linux Server"`), then one script builds the `Dockerfile`, pushes the image with short-lived registry credentials (deleted when it finishes) and creates the application `godotsteam-server` with a version named by the UTC time (`YYYYMMDD-HHMM`): 0.5 vCPU, 512 MB, UDP 7777 `gameport`, UDP 27015 `queryport`, 30 minutes max. Export your token (with its `token ` prefix) first:
+Import the project once (`godot --headless --path . --import`; the editor does this when you open it), export the server (`godot --headless --export-release "Edgegap Linux Server"`), then one script builds the `Dockerfile`, pushes the image with short-lived registry credentials (deleted when it finishes) and creates the application `godotsteam-server` with a version named by the UTC time (`YYYYMMDD-HHMM`): 0.5 vCPU, 512 MB, UDP 7777 `gameport`, UDP 27015 `queryport`, 30 minutes max. Export your token (with its `token ` prefix) first:
 
 ```bash
 export EDGEGAP_API_TOKEN="token <your-token>"
