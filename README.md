@@ -10,7 +10,7 @@ Tested with Godot 4.7.2, GodotSteam Server 4.12.1 and GodotSteam 4.24 (both GDEx
 
 - 2026-11-09, on an Edgegap deployment: the server logged on to Steam, a Windows client authenticated with its Steam ticket, and the deployment stopped itself when the client left.
 - 2026-11-27, with the [Edgegap Godot plugin](https://github.com/edgegap/buildtool-godot-plugin)'s `Edgegap Linux Server` preset and this repository's `Dockerfile`: the image was pushed to the Edgegap registry and deployed on Edgegap (UDP 7777 `gameport`, UDP 27015 `queryport`). The server logged on to Steam, a Windows client authenticated with its Steam ticket through the deployment's external port, and the deployment stopped itself when the client left.
-- 2026-12-17, with `scripts/edgegap-setup.sh` and the plugin's API v3 flow: image pushed with short-lived registry credentials, app version created through the API, deployment reached READY, and the server logged on to Steam anonymously.
+- 2026-12-17, with `scripts/edgegap-setup.sh` and the plugin's API v3 flow: image pushed with short-lived registry credentials, app version created through the API, deployment reached READY, and the server logged on to Steam anonymously. On 2026-12-18 a Windows client authenticated with its Steam ticket through the deployment's external port, and the deployment stopped itself when the client left.
 
 ## What's inside
 
