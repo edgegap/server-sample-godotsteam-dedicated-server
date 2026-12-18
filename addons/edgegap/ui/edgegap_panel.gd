@@ -84,6 +84,8 @@ var _pushing := false
 var _push_progress := 0.0
 var _uploading := false
 var _upload_remote_ref := ""
+var _pending_upload := {}
+var _push_credentials_id := ""
 var _stored_app_names: PackedStringArray = []
 var _stored_app_versions: PackedStringArray = []
 var _pending_app_dropdown_open := false
@@ -130,8 +132,9 @@ func _ready() -> void:
 
 	add_child(_http)
 	_http.request_completed.connect(_on_http_completed)
-	_auth.bind_http(_http)
+	_auth.bind_host(self)
 	_auth.verified.connect(_on_auth_verified)
+	_auth.registry_api().credentials_issued.connect(_on_registry_credentials_issued)
 
 	add_child(_app_http)
 	_app_api.bind_http(_app_http)
@@ -675,7 +678,7 @@ func _on_validate_token() -> void:
 		return
 	_token_validating = true
 	_validate_token_btn.disabled = true
-	_auth_status.set_busy("Validating token via Edgegap wizard…", 20)
+	_auth_status.set_busy("Validating token…", 20)
 	_auth.validate_token(token)
 
 func _on_auth_verified(ok: bool, message: String) -> void:
@@ -686,13 +689,9 @@ func _on_auth_verified(ok: bool, message: String) -> void:
 		_refresh_auth_visibility()
 		_auth_status.bind(_validate_token_btn)
 		_auth_status.set_success(message)
-		if SettingsScript.has_registry_credentials():
-			var creds := SettingsScript.get_registry_credentials()
-			LoggerScript.info(
-				"Registry ready: %s / project=%s / user=%s" % [
-					creds.registry_url, creds.project, creds.username
-				]
-			)
+		if SettingsScript.has_registry_info():
+			var info := SettingsScript.get_registry_info()
+			LoggerScript.info("Registry ready: %s / project=%s" % [info.registry_url, info.project])
 	else:
 		_auth_status.bind(_validate_token_btn)
 		_auth_status.set_error(message)
@@ -1329,8 +1328,8 @@ func _start_upload() -> void:
 		)
 		return
 
-	if not SettingsScript.has_registry_credentials():
-		_upload_status.set_error("Registry credentials missing. Re-validate your token.")
+	if not SettingsScript.has_registry_info():
+		_upload_status.set_error("Registry not loaded. Re-validate your token.")
 		return
 
 	var docker_status = _docker.check_status()
@@ -1339,7 +1338,7 @@ func _start_upload() -> void:
 		_refresh_local_images()
 		return
 
-	var creds := SettingsScript.get_registry_credentials()
+	var creds := SettingsScript.get_registry_info()
 	var resolved := _resolve_local_image_ref(image_name, image_tag, str(creds.registry_url), str(creds.project))
 	var local_ref := resolved if not resolved.is_empty() else selected
 	var refs: PackedStringArray = _docker.list_local_image_refs()
@@ -1349,14 +1348,51 @@ func _start_upload() -> void:
 
 	_uploading = true
 	_set_pipeline_buttons_disabled(true)
-	_upload_status.set_busy("Logging into container registry…", 10)
+	_upload_status.set_busy("Requesting short-lived registry credentials…", 5)
+	_pending_upload = {"local_ref": local_ref, "image_name": image_name, "image_tag": image_tag}
+	var registry = _auth.registry_api()
+	registry.set_authorization(SettingsScript.get_token())
+	var issue_err: Error = registry.issue_credentials("godot-plugin")
+	if issue_err != OK:
+		_pending_upload = {}
+		_uploading = false
+		_set_pipeline_buttons_disabled(false)
+		_upload_status.set_error("Could not request registry credentials (see Output).")
 
-	if not _docker.login_registry(str(creds.registry_url), str(creds.username), str(creds.token)):
+func _on_registry_credentials_issued(ok: bool, _code: int, credentials: Dictionary, _body: String) -> void:
+	if _pending_upload.is_empty():
+		# Upload was abandoned: do not leave the credentials behind.
+		if ok:
+			_auth.registry_api().delete_credentials(str(credentials.get("id", "")))
+		return
+	var pending := _pending_upload
+	_pending_upload = {}
+	if not ok:
+		_uploading = false
+		_set_pipeline_buttons_disabled(false)
+		_upload_status.set_error("Could not get registry credentials (see Output). Re-validate your token.")
+		return
+	_push_credentials_id = str(credentials.id)
+	var info := SettingsScript.get_registry_info()
+	_upload_status.set_busy("Logging into container registry…", 10)
+	if not _docker.login_registry(str(info.registry_url), str(credentials.username), str(credentials.token)):
+		_release_push_credentials(str(info.registry_url))
 		_uploading = false
 		_set_pipeline_buttons_disabled(false)
 		_upload_status.set_error("Docker authorization failed (see Output).")
 		return
+	_continue_upload(str(pending.local_ref), str(pending.image_name), str(pending.image_tag), info)
 
+## Deletes the short-lived credentials and wipes the plugin's Docker auth.
+func _release_push_credentials(registry_url: String = "") -> void:
+	if registry_url.is_empty():
+		registry_url = str(SettingsScript.get_registry_info().get("registry_url", ""))
+	_docker.forget_registry_auth(registry_url)
+	if not _push_credentials_id.is_empty():
+		_auth.registry_api().delete_credentials(_push_credentials_id)
+		_push_credentials_id = ""
+
+func _continue_upload(local_ref: String, image_name: String, image_tag: String, creds: Dictionary) -> void:
 	_upload_status.set_busy("Tagging image for registry…", 20)
 	_upload_remote_ref = _docker.tag_for_registry(
 		local_ref,
@@ -1366,6 +1402,7 @@ func _start_upload() -> void:
 		image_tag
 	)
 	if _upload_remote_ref.is_empty():
+		_release_push_credentials()
 		_uploading = false
 		_set_pipeline_buttons_disabled(false)
 		_upload_status.set_error("Failed to tag image for registry. See Output.")
@@ -1375,6 +1412,7 @@ func _start_upload() -> void:
 	_upload_status.set_busy("Pushing Docker image…", _push_progress)
 	var err: Error = _docker.start_push_image(_upload_remote_ref)
 	if err != OK:
+		_release_push_credentials()
 		_uploading = false
 		_set_pipeline_buttons_disabled(false)
 		_upload_status.set_error("Failed to start Docker push. See Output.")
@@ -1401,6 +1439,7 @@ func _resolve_local_image_ref(image_name: String, image_tag: String, registry_ur
 func _finish_push() -> void:
 	var code: int = _docker.take_push_exit_code()
 	_pushing = false
+	_release_push_credentials()
 	if code != 0:
 		_uploading = false
 		_set_pipeline_buttons_disabled(false)
@@ -1414,23 +1453,35 @@ func _finish_upload_open_create_version() -> void:
 	var parsed := _parse_image_ref(selected)
 	var image_name := parsed[0] if parsed.size() == 2 else ""
 	var image_tag := parsed[1] if parsed.size() == 2 else ""
-	var creds := SettingsScript.get_registry_credentials()
-	var image_repo := "%s/%s" % [str(creds.project), image_name]
-	var url := "%s%s/versions/create/?name=%s&imageRepo=%s&dockerTag=%s&vCPU=1&memory=1" % [
-		ConstantsScript.CREATE_APP_BASE_URL,
-		app_name.uri_encode(),
-		image_tag.uri_encode(),
-		image_repo.uri_encode(),
-		image_tag.uri_encode(),
-	]
-	_open_edgegap_url(url)
+	var info := SettingsScript.get_registry_info()
+	_upload_status.set_busy("Creating app version\u2026", 90)
+	var registry = _auth.registry_api()
+	registry.set_authorization(SettingsScript.get_token())
+	if not registry.version_created.is_connected(_on_app_version_created):
+		registry.version_created.connect(_on_app_version_created)
+	var err: Error = registry.create_app_version(
+		app_name,
+		image_tag,
+		str(info.registry_url),
+		"%s/%s" % [str(info.project), image_name],
+		image_tag,
+		ConstantsScript.DEFAULT_SERVER_PORT
+	)
+	if err != OK:
+		_on_app_version_created(false, 0, image_tag, "request failed to start")
+
+func _on_app_version_created(ok: bool, _code: int, version_name: String, _body: String) -> void:
+	var app_name := _app_name_edit.text.strip_edges()
 	_uploading = false
 	_set_pipeline_buttons_disabled(false)
 	_refresh_local_images()
-	_upload_status.set_success("Image pushed. Finish creating the app version in the browser.")
+	if not ok:
+		_upload_status.set_error("Image pushed, but creating the app version failed (see Output).")
+		return
+	_upload_status.set_success("Image pushed and app version '%s' created." % version_name)
 	if not app_name.is_empty():
 		_deploy_app_name_edit.text = app_name
-		_deploy_version_edit.text = ""
+		_deploy_version_edit.text = version_name
 		_update_deploy_buttons_enabled()
 		_load_deploy_app_versions(false)
 
@@ -1736,5 +1787,5 @@ func _extract_api_error(body: String, fallback: String) -> String:
 	return fallback
 
 func _on_http_completed(_result: int, _response_code: int, _headers: PackedStringArray, _body: PackedByteArray) -> void:
-	# Wizard/auth owns auth HTTP responses via EdgegapWizardApi.
+	# Registry/auth calls run on their own HTTPRequest nodes (services/registry_api.gd).
 	pass

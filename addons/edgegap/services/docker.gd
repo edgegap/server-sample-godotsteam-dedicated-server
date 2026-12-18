@@ -411,6 +411,21 @@ func login_registry(registry_url: String, username: String, password: String) ->
 	return false
 
 
+## Removes the pushed-with credentials: plugin Docker config auths and `docker logout`.
+func forget_registry_auth(registry_url: String) -> void:
+	registry_url = _normalize_registry_url(registry_url)
+	var dir := OS.get_cache_dir().path_join("edgegap-godot").path_join("docker-config")
+	var config_path := dir.path_join("config.json")
+	if FileAccess.file_exists(config_path):
+		_write_docker_config(config_path, {"auths": {}})
+	if registry_url.is_empty():
+		return
+	var output: Array = []
+	var previous := OS.get_environment("DOCKER_CONFIG")
+	OS.set_environment("DOCKER_CONFIG", "")
+	OS.execute(_resolve_docker_bin(), PackedStringArray(["logout", registry_url]), output, true, false)
+	_restore_env("DOCKER_CONFIG", previous)
+
 static func _normalize_registry_url(registry_url: String) -> String:
 	var url := registry_url.strip_edges()
 	if url.begins_with("https://"):
